@@ -1,6 +1,8 @@
 # Build and Install directories
 build/
-install/
+build_qwk/
+install_qlementine/
+install_qwk/
 
 # Python
 __pycache__/

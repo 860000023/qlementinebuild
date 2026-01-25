@@ -11,14 +11,14 @@ class BuildApp:
         self.root.geometry("800x650")
 
         # --- Variables ---
-        self.qt_debug_path = tk.StringVar(value=r"D:\QTSDK\qt6_10_1D")
-        self.qt_release_path = tk.StringVar(value=r"D:\QTSDK\qt6_10_1R")
+        self.qt_debug_path = tk.StringVar(value=r"G:\LYSDK\qt6.92\debug")
+        self.qt_release_path = tk.StringVar(value=r"G:\LYSDK\qt6.92\release")
         
         # Hardcoded paths
         self.base_dir = os.path.dirname(os.path.abspath(__file__))
         self.src_dir = os.path.join(self.base_dir, "qlementine-dev")
         self.build_dir = os.path.join(self.base_dir, "build")
-        self.install_dir = os.path.join(self.base_dir, "install")
+        self.install_dir = os.path.join(self.base_dir, "install_qlementine")
         
         # Hardcoded VS Path (VS 2026)
         self.vcvarsall_path = r"C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build\vcvarsall.bat"
@@ -148,8 +148,11 @@ class BuildApp:
                     f'-S "{src_path}"',
                     f'-G "{self.generator}"',
                     f'-DCMAKE_PREFIX_PATH="{current_qt_path}"',
-                    f'-DCMAKE_INSTALL_PREFIX="{ins_path}"',
-                    f'-DCMAKE_MSVC_RUNTIME_LIBRARY="{msvc_runtime}"'
+                    f'-DCMAKE_INSTALL_PREFIX="{os.path.join(ins_path, config.lower())}"',
+                    f'-DCMAKE_MSVC_RUNTIME_LIBRARY="{msvc_runtime}"',
+                    f'-DCMAKE_POLICY_DEFAULT_CMP0091=NEW',
+                    f'-DCMAKE_EXE_LINKER_FLAGS_RELEASE="/DEBUG /OPT:REF /OPT:ICF"',
+                    f'-DCMAKE_SHARED_LINKER_FLAGS_RELEASE="/DEBUG /OPT:REF /OPT:ICF"',
                 ]
                 
                 full_config_cmd = f'"{vs_path}" amd64 && ' + " ".join(cmake_args)
