@@ -1,0 +1,209 @@
+import os
+import subprocess
+import threading
+import tkinter as tk
+from tkinter import filedialog, ttk, messagebox
+
+class BuildApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("QWindowKit 编译工具 (VS 2026)")
+        self.root.geometry("800x650")
+
+        # --- Variables ---
+        self.qt_debug_path = tk.StringVar(value=r"D:\QTSDK\qt6_10_1D")
+        self.qt_release_path = tk.StringVar(value=r"D:\QTSDK\qt6_10_1R")
+        
+        # Hardcoded paths
+        self.base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.src_dir = os.path.join(self.base_dir, "qwindowkit")
+        self.build_dir = os.path.join(self.base_dir, "build_qwk")
+        self.install_dir = os.path.join(self.base_dir, "install_qwk")
+        
+        # Hardcoded VS Path (VS 2026)
+        self.vcvarsall_path = r"C:\Program Files\Microsoft Visual Studio\18\Insiders\VC\Auxiliary\Build\vcvarsall.bat"
+        self.generator = "Visual Studio 18 2026"
+        
+        self.build_debug = True
+        self.build_release = True
+
+        self._create_widgets()
+
+    def _create_widgets(self):
+        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame.pack(fill=tk.BOTH, expand=True)
+
+        # --- Paths Section ---
+        paths_frame = ttk.LabelFrame(main_frame, text="配置", padding="10")
+        paths_frame.pack(fill=tk.X, pady=5)
+
+        self._add_path_row(paths_frame, "Qt Debug 路径:", self.qt_debug_path, 0)
+        self._add_path_row(paths_frame, "Qt Release 路径:", self.qt_release_path, 1)
+        
+        # Display other paths as read-only labels for information
+        ttk.Label(paths_frame, text="源码目录:").grid(row=2, column=0, sticky=tk.W)
+        ttk.Label(paths_frame, text=self.src_dir, foreground="gray").grid(row=2, column=1, sticky=tk.W, padx=5)
+        
+        ttk.Label(paths_frame, text="安装目录:").grid(row=3, column=0, sticky=tk.W)
+        ttk.Label(paths_frame, text=self.install_dir, foreground="gray").grid(row=3, column=1, sticky=tk.W, padx=5)
+
+        # --- Console Section ---
+        console_frame = ttk.LabelFrame(main_frame, text="编译日志", padding="10")
+        console_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+
+        self.log_text = tk.Text(console_frame, height=15, state=tk.DISABLED, wrap=tk.WORD, font=("Consolas", 9))
+        self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        
+        scrollbar = ttk.Scrollbar(console_frame, orient=tk.VERTICAL, command=self.log_text.yview)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+
+        # --- Footer ---
+        footer_frame = ttk.Frame(main_frame)
+        footer_frame.pack(fill=tk.X, pady=10)
+
+        self.build_btn = ttk.Button(footer_frame, text="开始编译并安装", command=self.start_build_thread)
+        self.build_btn.pack(side=tk.RIGHT)
+
+    def _add_path_row(self, parent, label_text, var, row):
+        ttk.Label(parent, text=label_text).grid(row=row, column=0, sticky=tk.W)
+        ttk.Entry(parent, textvariable=var, width=65).grid(row=row, column=1, padx=5, pady=2)
+        ttk.Button(parent, text="浏览...", command=lambda: self._browse_dir(var) if "vcvarsall" not in label_text.lower() else self._browse_file(var)).grid(row=row, column=2)
+
+    def _browse_dir(self, var):
+        directory = filedialog.askdirectory()
+        if directory:
+            var.set(os.path.abspath(directory))
+
+    def _browse_file(self, var):
+        file_path = filedialog.askopenfilename(filetypes=[("Batch Files", "*.bat"), ("All Files", "*.*")])
+        if file_path:
+            var.set(os.path.abspath(file_path))
+
+    def log(self, message):
+        self.log_text.config(state=tk.NORMAL)
+        self.log_text.insert(tk.END, message + "\n")
+        self.log_text.see(tk.END)
+        self.log_text.config(state=tk.DISABLED)
+
+    def start_build_thread(self):
+        self.build_btn.config(state=tk.DISABLED)
+        thread = threading.Thread(target=self.run_build)
+        thread.start()
+
+    def check_submodules(self, src_path):
+        qmsetup_path = os.path.join(src_path, "qmsetup")
+        if not os.path.exists(qmsetup_path) or not os.listdir(qmsetup_path):
+            self.log("--- 检测到 qmsetup 为空，尝试初始化 Git 子模块 ---")
+            try:
+                # 尝试初始化子模块
+                cmd = "git submodule update --init --recursive"
+                self._run_cmd(cmd, src_path)
+            except Exception as e:
+                self.log(f"[警告] 子模块初始化失败: {e}")
+                self.log("请确保您已经安装了 Git，并且是在 Git 仓库中进行操作。")
+
+    def run_build(self):
+        try:
+            # 1. Validation
+            src_path = self.src_dir
+            ins_path = self.install_dir
+            vs_path = self.vcvarsall_path
+
+            if not os.path.exists(vs_path):
+                self.log(f"[错误] 未找到 vcvarsall.bat 于: {vs_path}")
+                return
+
+            # 检查 qmsetup
+            self.check_submodules(src_path)
+
+            # 2. Build Loop (Configure -> Build -> Install for each config)
+            configs = []
+            if self.build_debug: configs.append("Debug")
+            if self.build_release: configs.append("Release")
+
+            for config in configs:
+                self.log(f"--- 正在处理 {config} ---")
+                
+                # Determine Qt Path and Build Directory based on config
+                current_qt_path = ""
+                current_bld_dir = ""
+                
+                if config == "Debug":
+                   current_qt_path = self.qt_debug_path.get()
+                   current_bld_dir = os.path.join(self.build_dir, "debug")
+                else:
+                   current_qt_path = self.qt_release_path.get()
+                   current_bld_dir = os.path.join(self.build_dir, "release")
+                
+                # Create config-specific build directory
+                os.makedirs(current_bld_dir, exist_ok=True)
+
+                # --- Configure CMake ---
+                self.log(f"--- 正在配置 CMake ({config}) ---")
+                self.log(f"使用 Qt: {current_qt_path}")
+                
+                msvc_runtime = "MultiThreadedDebug" if config == "Debug" else "MultiThreaded"
+
+                cmake_args = [
+                    f'cmake -B "{current_bld_dir}"',
+                    f'-S "{src_path}"',
+                    f'-G "{self.generator}"',
+                    f'-DCMAKE_PREFIX_PATH="{current_qt_path}"',
+                    f'-DCMAKE_INSTALL_PREFIX="{ins_path}"',
+                    f'-DCMAKE_MSVC_RUNTIME_LIBRARY="{msvc_runtime}"',
+                    f'-DQWINDOWKIT_BUILD_STATIC=ON', # 强制静态库
+                    f'-DQWINDOWKIT_BUILD_QUICK=ON',   # 跟随参考脚本配置
+                ]
+                
+                full_config_cmd = f'"{vs_path}" amd64 && ' + " ".join(cmake_args)
+                self._run_cmd(full_config_cmd, current_bld_dir)
+
+                # --- Build ---
+                self.log(f"--- 正在编译 {config} ---")
+                build_cmd = f'"{vs_path}" amd64 && cmake --build "{current_bld_dir}" --config {config} --parallel'
+                self._run_cmd(build_cmd, current_bld_dir)
+
+                # --- Install ---
+                self.log(f"--- 正在安装 {config} ---")
+                install_cmd = f'"{vs_path}" amd64 && cmake --install "{current_bld_dir}" --config {config}'
+                self._run_cmd(install_cmd, current_bld_dir)
+
+            self.log("\n✅ 所有任务执行成功！")
+            self.log(f"输出文件位于: {ins_path}")
+            messagebox.showinfo("成功", f"编译并安装完成！\n输出目录: {ins_path}")
+
+        except Exception as e:
+            self.log(f"\n[严重错误] {str(e)}")
+            messagebox.showerror("错误", f"编译过程中发生错误:\n{str(e)}")
+        finally:
+            self.build_btn.config(state=tk.NORMAL)
+
+    def _run_cmd(self, command, cwd):
+        self.log(f"正在执行: {command}\n")
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            shell=True,
+            cwd=cwd,
+            text=True,
+            bufsize=1,
+            encoding='utf-8', 
+            errors='replace'
+        )
+
+        try:
+            for line in process.stdout:
+                self.log(line.strip())
+        except Exception as e:
+            self.log(f"[警告] 日志解码错误: {e}")
+        
+        process.wait()
+        if process.returncode != 0:
+            raise Exception(f"命令失败，退出代码 {process.returncode}")
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = BuildApp(root)
+    root.mainloop()
